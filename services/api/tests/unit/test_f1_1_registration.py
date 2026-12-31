@@ -2,6 +2,7 @@
 
 import hashlib
 import logging
+import secrets
 from typing import Any
 
 import pytest
@@ -19,6 +20,15 @@ from app.main import create_app
 from app.modules.auth.service import GENERIC_VERIFICATION_MESSAGE
 
 ORIGIN_HDR = {"Origin": "http://localhost:3000"}
+
+
+def _synthetic_passphrase() -> str:
+    return f"Synthetic-{secrets.token_hex(8)}!Aa1"
+
+
+def _synthetic_short_passphrase() -> str:
+    # Strictly < 12 chars to exercise minimum-length validation and non-echoing.
+    return f"s{secrets.token_hex(3)}!"
 
 
 class _FakeResult:
@@ -157,7 +167,7 @@ def test_register_duplicate_returns_identical_202_and_sends_zero_emails() -> Non
             json={
                 "display_name": "Duplicate User",
                 "email": "aarav@example.com",
-                "password": "AnotherStrongPassword!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )
@@ -174,17 +184,18 @@ def test_register_validation_errors_origin_and_rate_limit() -> None:
 
     with _build_test_app(session, sink, register_max=2) as client:
         # Short password (< 12 chars) -> 422, password NOT echoed
+        short_pw = _synthetic_short_passphrase()
         r_tiny = client.post(
             "/api/v1/auth/register",
             json={
                 "display_name": "Aarav",
                 "email": "a@example.com",
-                "password": "TinyPw!1",
+                "password": short_pw,
             },
             headers=ORIGIN_HDR,
         )
         assert r_tiny.status_code == 422
-        assert "TinyPw!1" not in r_tiny.text
+        assert short_pw not in r_tiny.text
         assert r_tiny.json()["error"]["code"] == "VALIDATION_ERROR"
 
         # Invalid origin -> 403 CSRF_VALIDATION_FAILED
@@ -193,7 +204,7 @@ def test_register_validation_errors_origin_and_rate_limit() -> None:
             json={
                 "display_name": "Aarav",
                 "email": "a@example.com",
-                "password": "ValidPassword!2026",
+                "password": _synthetic_passphrase(),
             },
             headers={"Origin": "https://evil.example"},
         )
@@ -206,7 +217,7 @@ def test_register_validation_errors_origin_and_rate_limit() -> None:
             json={
                 "display_name": "Aarav",
                 "email": "a@example.com",
-                "password": "ValidPassword!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )
@@ -216,7 +227,7 @@ def test_register_validation_errors_origin_and_rate_limit() -> None:
             json={
                 "display_name": "Aarav",
                 "email": "b@example.com",
-                "password": "ValidPassword!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )
@@ -243,7 +254,7 @@ def test_register_sink_failure_keeps_generic_202() -> None:
             json={
                 "display_name": "Aarav",
                 "email": "aarav@example.com",
-                "password": "ValidPassword!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )
@@ -356,7 +367,7 @@ def test_register_rolls_back_on_sqlalchemy_error() -> None:
             json={
                 "display_name": "Aarav",
                 "email": "aarav@example.com",
-                "password": "ValidPassword!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )

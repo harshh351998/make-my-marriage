@@ -3,6 +3,7 @@
 import io
 import json
 import logging
+import secrets
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -505,10 +506,11 @@ def test_rate_limiter_thread_safety_under_concurrency() -> None:
 
 
 def test_logging_redacts_nested_arrays_cookies_auth_and_urls() -> None:
+    pw_probe = f"synthetic-{secrets.token_hex(6)}"
     nested = redact_mapping(
         {
             "items": [
-                "password=pw123",
+                f"password={pw_probe}",
                 ("Authorization: Basic dXNlcjpwYXNz",),
                 {"secret": "s1", "ok": "keep"},
             ],
@@ -522,7 +524,7 @@ def test_logging_redacts_nested_arrays_cookies_auth_and_urls() -> None:
     )
     serialized = json.dumps(nested)
     for forbidden in (
-        "pw123",
+        pw_probe,
         "dXNlcjpwYXNz",
         "s1",
         "REAL_SESSION",

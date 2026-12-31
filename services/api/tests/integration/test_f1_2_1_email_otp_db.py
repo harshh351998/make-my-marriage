@@ -45,6 +45,10 @@ def _assert_disposable_target(db: DisposableDB) -> None:
     assert cur_db != "make_my_marriage_dev"
 
 
+def _synthetic_passphrase() -> str:
+    return f"Synthetic-{secrets.token_hex(8)}!Aa1"
+
+
 def _build_otp_client(
     db: DisposableDB,
     sink: InMemoryEmailSink,
@@ -185,7 +189,7 @@ def test_02_f1_2_1_otp_happy_path_revokes_sibling_link_and_rejects_replay_live_d
             json={
                 "display_name": "OTP Happy Tester",
                 "email": email,
-                "password": "SyntheticOtpPass!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )
@@ -259,7 +263,7 @@ def test_03_f1_2_1_link_happy_path_revokes_sibling_otp_live_db(
             json={
                 "display_name": "Link Happy Tester",
                 "email": email,
-                "password": "SyntheticLinkPass!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )
@@ -321,7 +325,7 @@ def test_04_f1_2_1_wrong_otp_persists_attempts_and_fifth_failure_revokes_live_db
             json={
                 "display_name": "Attempt Lock Tester",
                 "email": email,
-                "password": "SyntheticLockPass!2026",
+                "password": _synthetic_passphrase(),
             },
             headers=ORIGIN_HDR,
         )
@@ -402,7 +406,7 @@ def test_05_f1_2_1_expired_and_superseded_otp_rejected_and_new_otp_succeeds_live
                 json={
                     "display_name": "OTP Expiry Tester",
                     "email": email_exp,
-                    "password": "SyntheticOtpExpiryPass!2026",
+                    "password": _synthetic_passphrase(),
                 },
                 headers=ORIGIN_HDR,
             ).status_code
@@ -449,7 +453,7 @@ def test_05_f1_2_1_expired_and_superseded_otp_rejected_and_new_otp_succeeds_live
                 json={
                     "display_name": "OTP Supersede Tester",
                     "email": email_sup,
-                    "password": "SyntheticOtpSupPass!2026",
+                    "password": _synthetic_passphrase(),
                 },
                 headers=ORIGIN_HDR,
             ).status_code
@@ -539,7 +543,7 @@ def test_06_f1_2_1_concurrent_double_otp_verification_live_db(
                 json={
                     "display_name": "Double OTP Race",
                     "email": email,
-                    "password": "SyntheticRaceOtpPass!2026",
+                    "password": _synthetic_passphrase(),
                 },
                 headers=ORIGIN_HDR,
             ).status_code
@@ -593,7 +597,7 @@ def test_07_f1_2_1_concurrent_link_vs_otp_verification_live_db(
                 json={
                     "display_name": "Link vs OTP Race",
                     "email": email,
-                    "password": "SyntheticLinkOtpRace!2026",
+                    "password": _synthetic_passphrase(),
                 },
                 headers=ORIGIN_HDR,
             ).status_code
