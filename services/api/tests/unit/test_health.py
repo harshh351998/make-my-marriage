@@ -1,13 +1,15 @@
 import logging
 
+import pytest
 from fastapi import Depends
 from fastapi.testclient import TestClient
 from httpx2 import Response
 from pytest import LogCaptureFixture
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.auth_config import AuthSettings
 from app.core.config import Settings
-from app.core.database import get_db_session
+from app.core.database import get_auth_db_session, get_db_session
 from app.main import create_app
 
 
@@ -31,8 +33,16 @@ def unavailable_settings() -> Settings:
     return Settings(_env_file=None, db_password=None)
 
 
+def unavailable_auth_settings() -> AuthSettings:
+    return AuthSettings(_env_file=None, db_password=None)
+
+
 def configured_settings() -> Settings:
     return Settings(_env_file=None, db_user="mmm_app", db_password="test-only-password")
+
+
+def configured_auth_settings() -> AuthSettings:
+    return AuthSettings(_env_file=None, db_user="mmm_auth_app", db_password="test-auth-password")
 
 
 def assert_generic_unavailable(response: Response) -> None:
@@ -42,10 +52,14 @@ def assert_generic_unavailable(response: Response) -> None:
     assert "password" not in body
     assert "postgresql" not in body
     assert "test-only-password" not in body
+    assert "test-auth-password" not in body
 
 
 def test_liveness_succeeds_without_database() -> None:
-    app = create_app(settings_provider=unavailable_settings)
+    app = create_app(
+        settings_provider=unavailable_settings,
+        auth_settings_provider=unavailable_auth_settings,
+    )
     with TestClient(app) as client:
         response = client.get("/health/live")
 
@@ -54,43 +68,100 @@ def test_liveness_succeeds_without_database() -> None:
 
 
 def test_readiness_is_unavailable_when_runtime_configuration_is_missing() -> None:
-    app = create_app(settings_provider=unavailable_settings)
+    app = create_app(
+        settings_provider=unavailable_settings,
+        auth_settings_provider=unavailable_auth_settings,
+    )
     with TestClient(app) as client:
         response = client.get("/health/ready")
 
     assert_generic_unavailable(response)
 
 
-def test_readiness_is_unavailable_when_connection_fails() -> None:
-    app = create_app(settings_provider=configured_settings)
-    session = SessionDouble(fail=True)
+def test_readiness_is_unavailable_when_auth_pool_is_missing() -> None:
+    app = create_app(
+        settings_provider=configured_settings,
+        auth_settings_provider=unavailable_auth_settings,
+    )
+    runtime_session = SessionDouble()
     with TestClient(app) as client:
-        app.state.session_factory = lambda: session
+        app.state.session_factory = lambda: runtime_session
+        app.state.auth_session_factory = None
         response = client.get("/health/ready")
 
     assert_generic_unavailable(response)
-    assert session.closed
 
 
-def test_readiness_succeeds_with_a_controlled_session() -> None:
-    app = create_app(settings_provider=configured_settings)
-    session = SessionDouble()
+def test_readiness_is_unavailable_when_runtime_connection_fails() -> None:
+    app = create_app(
+        settings_provider=configured_settings,
+        auth_settings_provider=configured_auth_settings,
+    )
+    runtime_session = SessionDouble(fail=True)
+    auth_session = SessionDouble()
     with TestClient(app) as client:
-        app.state.session_factory = lambda: session
+        app.state.session_factory = lambda: runtime_session
+        app.state.auth_session_factory = lambda: auth_session
+        response = client.get("/health/ready")
+
+    assert_generic_unavailable(response)
+    assert runtime_session.closed
+
+
+def test_readiness_is_unavailable_when_auth_connection_fails() -> None:
+    app = create_app(
+        settings_provider=configured_settings,
+        auth_settings_provider=configured_auth_settings,
+    )
+    runtime_session = SessionDouble()
+    auth_session = SessionDouble(fail=True)
+    with TestClient(app) as client:
+        app.state.session_factory = lambda: runtime_session
+        app.state.auth_session_factory = lambda: auth_session
+        response = client.get("/health/ready")
+
+    assert_generic_unavailable(response)
+    assert runtime_session.closed
+    assert auth_session.closed
+
+
+def test_readiness_succeeds_when_both_pools_succeed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MMM_MIGRATION_DB_HOST", raising=False)
+    monkeypatch.delenv("MMM_MIGRATION_DB_PORT", raising=False)
+    monkeypatch.delenv("MMM_MIGRATION_DB_NAME", raising=False)
+    monkeypatch.delenv("MMM_MIGRATION_DB_USER", raising=False)
+    monkeypatch.delenv("MMM_MIGRATION_DB_PASSWORD", raising=False)
+    app = create_app(
+        settings_provider=configured_settings,
+        auth_settings_provider=configured_auth_settings,
+    )
+    runtime_session = SessionDouble()
+    auth_session = SessionDouble()
+    with TestClient(app) as client:
+        app.state.session_factory = lambda: runtime_session
+        app.state.auth_session_factory = lambda: auth_session
         response = client.get("/health/ready")
 
     assert response.status_code == 200
     assert response.json() == {"status": "ready"}
-    assert session.closed
+    assert runtime_session.closed
+    assert auth_session.closed
 
 
-def test_unhandled_errors_are_generic_logged_once_and_close_sessions(
+def test_unhandled_errors_are_generic_logged_once_and_close_both_sessions(
     caplog: LogCaptureFixture,
 ) -> None:
-    app = create_app(settings_provider=unavailable_settings)
-    session = SessionDouble()
+    app = create_app(
+        settings_provider=unavailable_settings,
+        auth_settings_provider=unavailable_auth_settings,
+    )
+    runtime_session = SessionDouble()
+    auth_session = SessionDouble()
 
-    def explode(_session: object = Depends(get_db_session)) -> None:
+    def explode(
+        _session: object = Depends(get_db_session),
+        _auth_session: object = Depends(get_auth_db_session),
+    ) -> None:
         raise ValueError(
             "password=do-not-log; postgresql://user:do-not-log@localhost/db; "
             "Bearer token-do-not-log; Cookie: cookie-do-not-log"
@@ -98,7 +169,8 @@ def test_unhandled_errors_are_generic_logged_once_and_close_sessions(
 
     app.add_api_route("/explode", explode, methods=["GET"])
     with TestClient(app, raise_server_exceptions=False) as client:
-        app.state.session_factory = lambda: session
+        app.state.session_factory = lambda: runtime_session
+        app.state.auth_session_factory = lambda: auth_session
         with caplog.at_level(logging.ERROR, logger="mmm.api"):
             response = client.get(
                 "/explode",
@@ -107,7 +179,8 @@ def test_unhandled_errors_are_generic_logged_once_and_close_sessions(
 
     assert response.status_code == 500
     assert response.json() == {"detail": "Internal server error"}
-    assert session.closed
+    assert runtime_session.closed
+    assert auth_session.closed
     matching = [record for record in caplog.records if record.name == "mmm.api"]
     assert len(matching) == 1
     assert "ValueError" in matching[0].message

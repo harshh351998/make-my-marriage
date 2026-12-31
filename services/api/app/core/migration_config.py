@@ -3,13 +3,25 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
 _API_DIR = Path(__file__).resolve().parents[2]
 _REPOSITORY_ROOT = _API_DIR.parents[1]
 _ENV_FILES = (_REPOSITORY_ROOT / ".env", _API_DIR / ".env")
+
+_DISALLOWED_MIGRATION_USERS = frozenset(
+    {
+        "postgres",
+        "mmm_app",
+        "mmm_auth_app",
+        "mmm_schema_owner",
+        "mmm_operation_executor",
+        "mmm_auth_executor",
+        "mmm_history_writer",
+    }
+)
 
 
 class MigrationSettings(BaseSettings):
@@ -22,11 +34,23 @@ class MigrationSettings(BaseSettings):
         extra="ignore",
     )
 
-    db_host: str = "localhost"
+    db_host: str = "127.0.0.1"
     db_port: int = Field(default=5434, ge=1, le=65535)
     db_name: str = "make_my_marriage_dev"
     db_user: str | None = None
     db_password: SecretStr | None = None
+
+    @field_validator("db_user")
+    @classmethod
+    def validate_db_user(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if normalized.lower() in _DISALLOWED_MIGRATION_USERS:
+            raise ValueError(
+                f"MMM_MIGRATION_DB_USER cannot use role {normalized!r}; use mmm_migrator"
+            )
+        return normalized or None
 
     def require_database_url(self) -> URL:
         missing: list[str] = []
