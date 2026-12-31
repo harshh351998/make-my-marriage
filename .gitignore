@@ -21,6 +21,10 @@ node_modules/
 out/
 coverage/
 *.tsbuildinfo
+test-results/
+playwright-report/
+blob-report/
+visual-review/
 
 # Local data and logs
 .local/
